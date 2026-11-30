@@ -166,9 +166,16 @@ def gui_bien_so(item, frame=None):
     now = time.monotonic()
 
     with _lock:
-        if now - lan_gui_cuoi.get(
+        elapsed = now - lan_gui_cuoi.get(
             plate_key, -float("inf")
-        ) < COOLDOWN:
+        )
+
+        if elapsed < COOLDOWN:
+            print(
+                f"[COOLDOWN] {plate} | "
+                f"Con lai: {COOLDOWN - elapsed:.1f}s",
+                flush=True
+            )
             return False
 
         # Tao UUID mot lan cho su kien moi

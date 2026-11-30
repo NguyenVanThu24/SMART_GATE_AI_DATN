@@ -91,6 +91,7 @@ def xu_ly_ai():
     """Phat hien bien so lien tuc (AI_INTERVAL); OCR chi chay den khi chot."""
     global latest_results, _log_truoc
 
+    da_gui = set()
     so_luot, moc_log = 0, time.monotonic()
 
     while True:
@@ -101,6 +102,7 @@ def xu_ly_ai():
 
         if frame is None:
             reset_tracker()
+            da_gui.clear()
             time.sleep(0.2)
             continue
 
@@ -116,10 +118,28 @@ def xu_ly_ai():
                 print("TRACK:", tom_tat, flush=True)
                 _log_truoc = tom_tat
 
-            # Moi bien so chi gui API 1 lan, ngay luc duoc chot
+            # Thu lai neu API chua chap nhan su kien
+            ids_hien_tai = {k["track_id"] for k in ket_qua}
+            da_gui.intersection_update(ids_hien_tai)
+
             for item in moi_chot:
-                print("CHOT BIEN SO:", item["plate"], "| OCR:", item["ocr_score"])
-                gui_bien_so(item, frame)
+                print("CHOT BIEN SO:", item["plate"],
+                      "| OCR:", item["ocr_score"], flush=True)
+
+            for item in ket_qua:
+                track_id = item["track_id"]
+
+                if not item.get("verified", False):
+                    continue
+
+                if track_id in da_gui:
+                    continue
+
+                if gui_bien_so(item, frame):
+                    da_gui.add(track_id)
+                    print("GUI THANH CONG VAO HANG DOI:",
+                          item["plate"], "| Track:", track_id,
+                          flush=True)
         except Exception as e:
             print("Loi xu ly AI:", e)
 

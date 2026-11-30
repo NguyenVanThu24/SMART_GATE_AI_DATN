@@ -57,7 +57,7 @@ services:
       JWT_SECRET: doi_secret_nay_khi_trien_khai
       AI_API_KEY: smartgate-ai-key
       MIN_CONFIDENCE: 80
-      AI_TEST_MODE: "true"
+      AI_TEST_MODE: "false"
       BARRIER_AUTO_CLOSE_SEC: 8
       HARDWARE_MODE: mqtt
       MQTT_GATE_ID: 1
