@@ -11,7 +11,7 @@ if [ -n "$(docker ps -q)" ]; then
 fi
 
 dc() {
-    docker compose \
+    docker compose --profile ai \
         -f docker-compose.yml \
         -f compose.smartgate.override.yaml \
         -f compose.smartgate.ai.yaml \

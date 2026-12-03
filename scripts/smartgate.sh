@@ -12,7 +12,7 @@ BLUE='\033[0;36m'
 NC='\033[0m'
 
 dc() {
-    docker compose \
+    docker compose --profile ai \
         -f "$ROOT/docker-compose.yml" \
         -f "$ROOT/compose.smartgate.override.yaml" \
         -f "$ROOT/compose.smartgate.ai.yaml" \
