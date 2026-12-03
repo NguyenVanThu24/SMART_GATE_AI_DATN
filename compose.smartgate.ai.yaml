@@ -1,0 +1,34 @@
+services:
+  ai:
+    container_name: smartgate_ai
+    image: smartgate-ai:network-stable
+    build:
+      context: ./backend/ai-core
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    working_dir: /app
+    command: ["python", "camera_stream.py"]
+
+    env_file:
+      - ./backend/ai-core/.env
+
+    environment:
+      AUTO_GATE_ENABLED: "false"
+      AI_SEND_EVENTS: "false"
+      OUTPUT_DIR: /data
+
+    expose:
+      - "5000"
+
+    volumes:
+      - smartgate_ai_data:/data
+
+    networks:
+      default:
+        aliases:
+          - smartgate_ai
+
+volumes:
+  smartgate_ai_data:
+    external: true
+    name: 4aec3f319f4879651fd3ca53e8d7d4e68ce2c89b9ecdf3c095feedf4e331e2aa
