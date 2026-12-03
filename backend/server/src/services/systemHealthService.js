@@ -193,6 +193,83 @@ async function checkDeliveryQueues() {
   }
 }
 
+
+const externalCache = {
+  expiresAt: 0,
+  data: null,
+  pending: null
+};
+
+async function checkExternalConnections() {
+  if (externalCache.data &&
+      Date.now() < externalCache.expiresAt) {
+    return externalCache.data;
+  }
+
+  if (externalCache.pending) {
+    return externalCache.pending;
+  }
+
+  externalCache.pending = (async () => {
+    const [drive, telegram] = await Promise.all([
+      (async () => {
+        try {
+          const service = require('./googleDriveService');
+          const result = await service.checkConnection();
+
+          return result?.connected === true
+            ? 'online' : 'degraded';
+        } catch {
+          return 'degraded';
+        }
+      })(),
+
+      (async () => {
+        try {
+          const token = (await fs.readFile(
+            '/run/secrets/telegram/bot_token', 'utf8'
+          )).trim();
+
+          const response = await fetch(
+            `https://api.telegram.org/bot${token}/getMe`,
+            { signal: AbortSignal.timeout(5000) }
+          );
+
+          const data = await response.json();
+
+          return response.ok && data.ok
+            ? 'online' : 'degraded';
+        } catch {
+          return 'degraded';
+        }
+      })()
+    ]);
+
+    externalCache.data = {
+      google_drive: drive,
+      telegram
+    };
+
+    externalCache.expiresAt = Date.now() + 60000;
+
+    return externalCache.data;
+  })().finally(() => {
+    externalCache.pending = null;
+  });
+
+  return externalCache.pending;
+}
+
+function externalHealth(history, connection) {
+  return {
+    ...history,
+    connection_status: connection || 'unknown',
+    status: history.status === 'degraded'
+      ? 'degraded'
+      : connection || 'unknown'
+  };
+}
+
 exports.getHealth = async () => {
   const [database, aiHealth, resources, delivery] =
     await Promise.all([
@@ -204,6 +281,12 @@ exports.getHealth = async () => {
 
   const mqttHealth = checkMQTT();
 
+  // Refresh in background without blocking the health API.
+  checkExternalConnections().catch(() => {});
+
+  const external = externalCache.data || {};
+
+
   return {
     checked_at: new Date().toISOString(),
     services: {
@@ -213,8 +296,12 @@ exports.getHealth = async () => {
       camera: aiHealth.camera,
       mqtt: mqttHealth.broker,
       esp32: mqttHealth.esp32,
-      google_drive: delivery.google_drive,
-      telegram: delivery.telegram
+      google_drive: externalHealth(
+        delivery.google_drive, external.google_drive
+      ),
+      telegram: externalHealth(
+        delivery.telegram, external.telegram
+      )
     },
     gate: aiHealth.gate,
     resources

@@ -181,6 +181,15 @@ export default function SystemHealthPage() {
                 <small>Phản hồi: {item.latency_ms} ms</small>
               )}
 
+              {item.connection_status && (
+                <small>
+                  Kết nối dịch vụ: {
+                    STATUS[item.connection_status]
+                    || 'Chưa xác định'
+                  }
+                </small>
+              )}
+
               {item.queue && (
                 <div className="sh-queue">
                   {Object.entries(item.queue).map(([k, v]) => (
