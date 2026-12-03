@@ -26,6 +26,32 @@ const STATUS = {
   unknown: 'Chưa xác định'
 };
 
+const QUEUE_LABELS = {
+  not_required: 'Không yêu cầu',
+  synced: 'Đã đồng bộ',
+  sent: 'Đã gửi',
+  pending: 'Đang chờ',
+  syncing: 'Đang đồng bộ',
+  sending: 'Đang gửi',
+  processing: 'Đang xử lý',
+  failed: 'Thất bại',
+  error: 'Có lỗi',
+  uncertain: 'Chưa rõ kết quả',
+  retry: 'Chờ thử lại'
+};
+
+const GATE_LABELS = {
+  unknown: 'Chưa xác định',
+  WAITING: 'Đang chờ phương tiện',
+  OPENING: 'Đang mở cổng',
+  OPEN: 'Cổng đang mở',
+  PASSING: 'Phương tiện đang đi qua',
+  WAIT_CLEAR: 'Chờ phương tiện đi hết',
+  CLOSING: 'Đang đóng cổng',
+  HOLD: 'Tạm giữ an toàn',
+  IDLE: 'Đang chờ'
+};
+
 const boolText = value =>
   value === true ? 'Đã bật' :
   value === false ? 'Đã tắt' : 'Chưa xác định';
@@ -159,7 +185,7 @@ export default function SystemHealthPage() {
                 <div className="sh-queue">
                   {Object.entries(item.queue).map(([k, v]) => (
                     <div key={k}>
-                      <span>{k}</span>
+                      <span>{QUEUE_LABELS[k] || k}</span>
                       <strong>{v}</strong>
                     </div>
                   ))}
@@ -204,7 +230,7 @@ export default function SystemHealthPage() {
 
         <div className="sh-detail">
           <span>Chu trình AI</span>
-          <strong>{gate.state || 'Chưa xác định'}</strong>
+          <strong>{GATE_LABELS[gate.state] || gate.state || 'Chưa xác định'}</strong>
         </div>
 
         <div className="sh-detail">

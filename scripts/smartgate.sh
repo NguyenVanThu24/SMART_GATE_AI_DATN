@@ -119,6 +119,26 @@ show_status() {
     echo "AI Engine:  Docker internal network"
 }
 
+start_web_only() {
+    check_docker
+
+    echo "===== START WEB SERVICES ====="
+
+    dc up -d --no-build --wait --wait-timeout 180 \
+        db mqtt server frontend phpmyadmin
+
+    check_http "Backend API" \
+        "http://localhost:3000/health"
+
+    check_http "Frontend Website" \
+        "http://localhost:5173"
+
+    echo "WEB SERVICES READY"
+    echo "AI Engine was not started by this command."
+
+    open_web
+}
+
 start_system() {
     check_docker
 
@@ -185,6 +205,10 @@ banner
 
 case "${1:-status}" in
 
+    web)
+        start_web_only
+        ;;
+
     start)
         start_system
         ;;
@@ -244,6 +268,7 @@ case "${1:-status}" in
 
     *)
         echo "Usage:"
+        echo "  smartgate.sh web"
         echo "  smartgate.sh start"
         echo "  smartgate.sh stop"
         echo "  smartgate.sh restart"
