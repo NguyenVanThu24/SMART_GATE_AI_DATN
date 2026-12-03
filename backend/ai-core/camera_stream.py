@@ -513,6 +513,8 @@ def health():
     return jsonify({
         "service": "smartgate-ai-camera",
         "camera_connected": camera_ok,
+        "auto_gate_enabled": AUTO_GATE_ENABLED,
+        "ai_processing_fresh": fresh,
         "detections": results,
         "vehicles": vehicles,
         "ai_send_events": AI_SEND_EVENTS,

@@ -3,7 +3,7 @@ import { NavLink } from 'react-router-dom';
 import {
   ShieldCheck, LayoutDashboard, Video, History,
   CarFront, Users, ContactRound, UserCog,
-  LogOut, X
+  LogOut, X, Activity
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { ROLES } from '../../utils/constants';
@@ -28,6 +28,8 @@ const groups = [
   {
     title: 'HỆ THỐNG',
     items: [
+
+      ['/system-health', 'Sức khỏe hệ thống', Activity, ['admin', 'manager']],
       ['/accounts', 'Tài khoản', UserCog, ['admin']],
     ],
   },

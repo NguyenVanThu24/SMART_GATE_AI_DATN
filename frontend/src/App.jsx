@@ -73,6 +73,10 @@ const LoginPage = React.lazy(() => import('./pages/LoginPage'));
 const DashboardPage = React.lazy(() => import('./pages/DashboardPage'));
 const GateMonitorPage = React.lazy(() => import('./pages/GateMonitorPage'));
 const HistoryPage = React.lazy(() => import('./pages/HistoryPage'));
+const SystemHealthPage = React.lazy(
+  () => import('./pages/SystemHealthPage')
+);
+
 
 function Protected({ children, roles }) {
   const { user } = useAuth();
@@ -98,6 +102,12 @@ export default function App() {
         <Route path="employees" element={<Protected roles={['admin', 'manager']}><Employees /></Protected>} />
         <Route path="visitors" element={<Visitors />} />
         <Route path="history" element={<HistoryPage />} />
+        <Route path="system-health" element={
+          <Protected roles={['admin', 'manager']}>
+            <SystemHealthPage />
+          </Protected>
+        } />
+
         <Route path="accounts" element={<Protected roles={['admin']}><AccountsPage /></Protected>} />
       </Route>
       <Route path="*" element={<Navigate to="/" replace />} />
