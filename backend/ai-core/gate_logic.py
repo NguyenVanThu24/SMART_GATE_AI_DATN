@@ -28,6 +28,8 @@ class GateLogic:
         self.previous = {}
         self.last_time = None
         self.frame_size = None
+        self.vehicle_events = []
+        self.crossing_ids = {}
 
     def event(self, action):
         return {
@@ -41,6 +43,8 @@ class GateLogic:
     def hold(self):
         self.clear_since = None
         self.previous.clear()
+        self.crossing_ids.clear()
+        self.vehicle_events.clear()
 
         if self.state != "WAITING":
             if self.state != "HOLD":
@@ -77,6 +81,8 @@ class GateLogic:
 
     def update(self, vehicles, width, height, now,
                camera_ok=True):
+
+        self.vehicle_events = []
 
         # Reject invalid or interrupted observations.
         if not camera_ok or not math.isfinite(now):
@@ -170,6 +176,56 @@ class GateLogic:
         previous = self.previous
         self.previous = observations
 
+        # Record crossings independently of barrier state.
+        for tid in list(self.crossing_ids):
+            if tid not in observations:
+                del self.crossing_ids[tid]
+
+        for tid, item in observations.items():
+            old = previous.get(tid)
+            v = item["vehicle"]
+
+            if old is None or tid in self.crossing_ids:
+                continue
+
+            if not item["span"] or not old["span"]:
+                continue
+
+            if v.get("direction") != self.direction:
+                continue
+
+            old_center = sum(old["open"]) / 4
+            new_center = sum(item["open"]) / 4
+
+            if old_center > 3 and new_center <= 3:
+                self.crossing_ids[tid] = {
+                    "event_id": str(uuid4()),
+                    "recorded": False,
+                    "cycle_requested": False,
+                    "plate": None
+                }
+
+        for tid, entry in self.crossing_ids.items():
+            v = observations[tid]["vehicle"]
+
+            if entry["recorded"]:
+                continue
+
+            if not v.get("plate_verified") or not v.get("plate"):
+                continue
+
+            if entry["plate"] is None:
+                entry["plate"] = v["plate"]
+
+            if entry["plate"] != v["plate"]:
+                continue
+
+            self.vehicle_events.append({
+                "event_id": entry["event_id"],
+                "vehicle_track_id": tid,
+                "plate": entry["plate"]
+            })
+
         if self.state == "DENIED":
             if self.active_id not in observations and not observations:
                 self.state = "WAITING"
@@ -255,7 +311,13 @@ class GateLogic:
                 # Center touches or crosses the green line.
                 # Check current vehicle center position.
                 # No requirement to observe the exact crossing frame.
-                crossed = new_center <= 3
+                crossing = self.crossing_ids.get(tid)
+                crossed = (
+                    crossing is not None
+                    and not crossing["cycle_requested"]
+                    and crossing["plate"] == v["plate"]
+                    and new_center <= 3
+                )
 
                 if crossed and min(item["close"]) > 3:
 
@@ -275,7 +337,8 @@ class GateLogic:
 
                 self.active_id = tid
                 self.plate = v["plate"]
-                self.cycle_id = str(uuid4())
+                self.cycle_id = self.crossing_ids[tid]["event_id"]
+                self.crossing_ids[tid]["cycle_requested"] = True
                 self.state = "REQUEST_OPEN"
 
                 return self.event("open")

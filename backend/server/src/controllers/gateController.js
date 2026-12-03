@@ -11,8 +11,6 @@ exports.barrier = async (req, res) => {
   const status = await barrier.set(req.params.id, action, 'manual', req.user.id, req.app.get('io'));
   res.json({ status });
 };
-exports.simulate = async (req, res) => // giả lập AI nhận diện (để test khi chưa có AI)
-  res.json(await detection.process({ gate_id: req.params.id, plate: req.body.plate, confidence: req.body.confidence ?? 97 }, req.app.get('io')));
 // Endpoint cho Python AI
 exports.detect = async (req, res) => {
   const io = req.app.get('io');

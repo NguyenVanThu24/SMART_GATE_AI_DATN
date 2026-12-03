@@ -9,6 +9,9 @@ const G = require('../controllers/gateController');
 const GC = require('../controllers/gateCycleController');
 
 r.post('/auth/login', wrap(A.login));
+const VE = require('../controllers/vehicleEventController');
+r.post('/ai/vehicle-event', aiKey, wrap(VE.record));
+
 r.post('/ai/gate-cycle', aiKey, wrap(GC.process));
 r.get('/ai/gate-cycle/status', aiKey, wrap(GC.status));
 r.post('/ai/detect', aiKey, wrap(G.detect)); // Python AI gọi vào đây
@@ -52,5 +55,5 @@ r.get('/history/:id/evidence/:type', wrap(E.getImage));
 r.put('/history/:id/resolve', wrap(G.resolve));
 r.get('/gates', wrap(G.list));
 r.post('/gates/:id/barrier', wrap(G.barrier));
-r.post('/gates/:id/simulate', wrap(G.simulate));
+
 module.exports = r;

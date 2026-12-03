@@ -1,8 +1,13 @@
 const db = require('../config/db');
 const mqttService = require('./mqttService');
 
-const timers = {};
 const busy = new Set();
+
+let manualGuard = null;
+
+exports.setManualGuard = (guard) => {
+  manualGuard = guard;
+};
 
 function isPhysicalGate(gateId) {
   return process.env.HARDWARE_MODE === 'mqtt' &&
@@ -13,9 +18,7 @@ async function sendToHardware(gate, action) {
   if (isPhysicalGate(gate.id)) {
     await mqttService.sendCommand(gate.id, action);
   } else {
-    console.log(
-      `[BARRIER MOCK] ${gate.name}: ${action.toUpperCase()}`
-    );
+    throw new Error('Gate hardware is not configured');
   }
 }
 
@@ -36,6 +39,10 @@ exports.set = async (gateId, action, mode, accountId, io) => {
     );
   }
 
+  if (mode === 'manual' && manualGuard) {
+    manualGuard(gateId);
+  }
+
   busy.add(gateId);
 
   try {
@@ -51,8 +58,6 @@ exports.set = async (gateId, action, mode, accountId, io) => {
       );
     }
 
-    clearTimeout(timers[gateId]);
-    delete timers[gateId];
 
     let status = action === 'open' ? 'open' : 'closed';
     let eventAction = action;
@@ -86,15 +91,6 @@ exports.set = async (gateId, action, mode, accountId, io) => {
         gate_id: gateId,
         status
       });
-    }
-
-    // Auto close is enabled only for mock gates.
-    if (!isPhysicalGate(gateId) && status === 'open') {
-      timers[gateId] = setTimeout(() => {
-        exports.set(
-          gateId, 'close', 'auto', null, io
-        ).catch(console.error);
-      }, (+process.env.BARRIER_AUTO_CLOSE_SEC || 8) * 1000);
     }
 
     return status;

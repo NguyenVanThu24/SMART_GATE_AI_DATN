@@ -35,8 +35,17 @@ def chuan_hoa_bien_so(plate):
 
 
 def _gui_request(payload):
+    payload = dict(payload)
+    record_only = payload.pop("_record_only", False)
+    url = API_URL
+
+    if record_only:
+        if not API_URL.endswith("/detect"):
+            raise ValueError("Invalid detection API URL")
+        url = API_URL[:-len("/detect")] + "/vehicle-event"
+
     request = urllib.request.Request(
-        API_URL,
+        url,
         data=json.dumps(payload).encode("utf-8"),
         headers={
             "Content-Type": "application/json",
@@ -143,7 +152,8 @@ def _khoi_dong_worker():
             _worker_started = True
 
 
-def gui_bien_so(item, frame=None):
+def gui_bien_so(item, frame=None, event_id=None,
+                 record_only=False):
     global _evidence_bytes
     plate = item.get("plate", "")
     score = float(item.get("ocr_score", 0))
@@ -170,7 +180,7 @@ def gui_bien_so(item, frame=None):
             plate_key, -float("inf")
         )
 
-        if elapsed < COOLDOWN:
+        if not record_only and elapsed < COOLDOWN:
             print(
                 f"[COOLDOWN] {plate} | "
                 f"Con lai: {COOLDOWN - elapsed:.1f}s",
@@ -179,10 +189,15 @@ def gui_bien_so(item, frame=None):
             return False
 
         # Tao UUID mot lan cho su kien moi
-        event_id = str(uuid.uuid4())
+        event_id = (
+            str(uuid.UUID(event_id))
+            if event_id is not None
+            else str(uuid.uuid4())
+        )
 
         payload = {
             "event_id": event_id,
+            "_record_only": record_only,
             "gate_id": GATE_ID,
             "plate": plate,
             "confidence": round(score * 100, 2),
@@ -215,7 +230,8 @@ def gui_bien_so(item, frame=None):
             print("HANG DOI API DAY:", plate, flush=True)
             return False
 
-        lan_gui_cuoi[plate_key] = now
+        if not record_only:
+            lan_gui_cuoi[plate_key] = now
 
     _khoi_dong_worker()
 

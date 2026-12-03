@@ -1,5 +1,6 @@
 import time
 import threading
+import os
 
 import cv2
 
@@ -34,6 +35,8 @@ gate_logic = (
 )
 
 gate_worker = GateWorker() if gate_logic is not None else None
+AUTO_GATE_ENABLED = os.getenv("AUTO_GATE_ENABLED", "false").lower() == "true"
+
 MAX_FRAME_AGE = 1.0
 
 gate_status = {
@@ -302,6 +305,53 @@ def xu_ly_ai():
                     )
 
                     gate_status["state"] = gate_logic.state
+
+                    # Independent vehicle history queue.
+                    for record in gate_logic.vehicle_events:
+                        tid = record["vehicle_track_id"]
+
+                        vehicle = next(
+                            (v for v in vehicles
+                             if v["track_id"] == tid),
+                            None
+                        )
+
+                        if vehicle is None:
+                            continue
+
+                        plate_item = next(
+                            (k for k in ket_qua
+                             if k.get("track_id") == vehicle.get("plate_track_id")
+                             and k.get("verified")
+                             and k.get("plate") == record["plate"]),
+                            None
+                        )
+
+                        if plate_item is None:
+                            continue
+
+                        queued = gui_bien_so(
+                            plate_item,
+                            frame,
+                            event_id=record["event_id"],
+                            record_only=True
+                        )
+
+                        if queued:
+                            gate_logic.crossing_ids[tid]["recorded"] = True
+
+                            print(
+                                "[VEHICLE EVENT QUEUED]",
+                                record["plate"],
+                                record["event_id"],
+                                flush=True
+                            )
+
+                    if event is not None and not AUTO_GATE_ENABLED:
+                        gate_logic.state = "HOLD"
+                        gate_status["state"] = "HOLD"
+                        gate_status["last_error"] = "AUTO_DISABLED"
+                        event = None
 
                     if event is not None:
                         gate_status["last_event"] = event

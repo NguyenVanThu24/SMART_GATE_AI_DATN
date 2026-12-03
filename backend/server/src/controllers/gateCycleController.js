@@ -16,7 +16,8 @@ const service = new GateCycleService({
       confidence: input.confidence,
       event_id: input.event_id
     }, io, {
-      authorizeOnly: true
+      authorizeOnly: true,
+      reauthorize: true
     });
 
     console.log(
@@ -26,7 +27,16 @@ const service = new GateCycleService({
       row.result
     );
 
-    return evidenceLog.attachEvidence(row, input, io);
+    const saved = await evidenceLog.attachEvidence(
+      row, input, io
+    );
+
+    // Evidence lookup must not replace the fresh decision.
+    return {
+      ...saved,
+      result: row.result,
+      reason: row.reason
+    };
   },
 
   actuate: async (id, action, io) => {
@@ -51,7 +61,22 @@ const service = new GateCycleService({
   }
 });
 
-service.arm();
+// Automatic control stays disarmed until supervised activation.
+
+barrier.setManualGuard((id) => {
+  if (Number(id) !== gateId) return;
+
+  if (service.snapshot().busy) {
+    throw Object.assign(
+      new Error('Automatic cycle is busy'),
+      { status: 409 }
+    );
+  }
+
+  service.hold();
+
+  console.log('[GATE] MANUAL CONTROL - AUTO DISARMED');
+});
 
 exports.process = async (req, res) => {
 

@@ -1,6 +1,5 @@
 
 const db = require('../config/db');
-const barrier = require('./barrierService');
 const { LOG_SQL, normPlate, PLATE_EXPR } = require('./queries');
 
 const UUID_PATTERN =
@@ -40,7 +39,8 @@ exports.process = async (
   io,
   options = {}
 ) => {
-  const authorizeOnly = options.authorizeOnly === true;
+  const reauthorize = options.reauthorize === true;
+  let existingEvent = null;
   if (!plate || !String(plate).trim()) {
     throw httpError('Thiếu biển số', 400);
   }
@@ -97,7 +97,10 @@ exports.process = async (
     const existing = await getLogByEventId(event_id);
     if (existing) {
       verifyDuplicate(existing, gate_id, plate);
-      return existing;
+
+      if (!reauthorize) return existing;
+
+      existingEvent = existing;
     }
   }
 
@@ -155,6 +158,34 @@ exports.process = async (
     reason = 'Độ tin cậy thấp, cần bảo vệ xác nhận';
   }
 
+  // Recheck current permissions without inserting duplicate history.
+  if (existingEvent) {
+    const [[freshness]] = await db.query(
+      `SELECT
+         TIMESTAMPDIFF(SECOND, created_at, NOW()) AS age_seconds
+       FROM access_logs
+       WHERE event_id=?`,
+      [event_id]
+    );
+
+    const age = Number(freshness?.age_seconds);
+
+    if (
+      freshness?.age_seconds == null ||
+      !Number.isFinite(age) ||
+      age < 0 ||
+      age > 5
+    ) {
+      throw httpError('Gate event expired', 409);
+    }
+
+    return {
+      ...existingEvent,
+      result,
+      reason
+    };
+  }
+
   let insertId;
 
   try {
@@ -195,41 +226,13 @@ exports.process = async (
 
       if (existing) {
         verifyDuplicate(existing, gate_id, plate);
-        return existing;
+        return reauthorize
+          ? { ...existing, result, reason }
+          : existing;
       }
     }
 
     throw err;
-  }
-
-  // Chỉ bản ghi vừa INSERT thành công mới đi đến bước mở barrier.
-  const aiTestMode = process.env.AI_TEST_MODE !== 'false';
-
-  // Gate 1 uses virtual-line control.
-  // Legacy detection must not actuate this gate.
-  const virtualLineGate =
-    Number(gate_id) === Number(process.env.MQTT_GATE_ID || 1);
-
-  if (
-    result === 'allowed' &&
-    !aiTestMode &&
-    !authorizeOnly &&
-    !virtualLineGate
-  ) {
-    const barrierStatus = await barrier.set(
-      gate_id, 'open', 'auto', null, io
-    );
-
-    if (
-      barrierStatus === 'open' &&
-      visitor_id &&
-      direction === 'out'
-    ) {
-      await db.query(
-        "UPDATE visitors SET status='done' WHERE id=?",
-        [visitor_id]
-      );
-    }
   }
 
   const [[row]] = await db.query(
