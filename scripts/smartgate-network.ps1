@@ -91,27 +91,55 @@ if ($service.Status -ne "Running") {
     throw "Windows IP Helper service is not running."
 }
 
-# Update only the MQTT mapping on the current Wi-Fi IP.
+
+# Verify existing dedicated firewall rules.
+$RuleNames = @(
+    "SmartGate MQTT ESP32",
+    "SmartGate MQTT LAN 1883"
+)
+
+foreach ($name in $RuleNames) {
+    $rules = @(Get-NetFirewallRule -DisplayName $name)
+
+    if ($rules.Count -ne 1) {
+        throw "Expected exactly one firewall rule: $name"
+    }
+
+    $filter = $rules[0] | Get-NetFirewallPortFilter
+
+    if ($filter.Protocol -ne "TCP" -or
+        $filter.LocalPort -ne "1883") {
+        throw "Unexpected firewall port configuration: $name"
+    }
+}
+
 $current = netsh interface portproxy show v4tov4 |
     Out-String
 
+if ($LASTEXITCODE -ne 0) {
+    throw "Cannot inspect portproxy"
+}
+
 $pattern = "(?m)^\s*" +
     [regex]::Escape($WindowsIP) +
-    "\s+1883\s+(\d+\.\d+\.\d+\.\d+)\s+1883\s*$"
+    "\s+1883\s+(\d+\.\d+\.\d+\.\d+)\s+(\d+)\s*$"
 
 $existing = [regex]::Match($current, $pattern)
 
 if ($existing.Success) {
-    if ($existing.Groups[1].Value -eq $WslIP) {
-        Write-Host "PASS: MQTT mapping already correct."
-        exit 0
-    }
+    if ($existing.Groups[1].Value -ne $WslIP -or
+        $existing.Groups[2].Value -ne "1883") {
 
-    netsh interface portproxy set v4tov4 `
-        listenaddress=$WindowsIP `
-        listenport=$Port `
-        connectaddress=$WslIP `
-        connectport=$Port
+        netsh interface portproxy set v4tov4 `
+            listenaddress=$WindowsIP `
+            listenport=$Port `
+            connectaddress=$WslIP `
+            connectport=$Port
+
+        if ($LASTEXITCODE -ne 0) {
+            throw "Portproxy update failed"
+        }
+    }
 }
 else {
     netsh interface portproxy add v4tov4 `
@@ -119,14 +147,47 @@ else {
         listenport=$Port `
         connectaddress=$WslIP `
         connectport=$Port
+
+    if ($LASTEXITCODE -ne 0) {
+        throw "Portproxy creation failed"
+    }
 }
 
-if ($LASTEXITCODE -ne 0) {
-    throw "Portproxy update failed."
+foreach ($name in $RuleNames) {
+    Set-NetFirewallRule `
+        -DisplayName $name `
+        -Enabled True `
+        -Direction Inbound `
+        -Action Allow `
+        -InterfaceAlias $InterfaceAlias `
+        -LocalAddress $WindowsIP `
+        -RemoteAddress LocalSubnet
 }
 
-Write-Host "`n===== UPDATED PORTPROXY ====="
+$updated = netsh interface portproxy show v4tov4 |
+    Out-String
 
-netsh interface portproxy show v4tov4
+$verified = [regex]::Match($updated, $pattern)
 
-Write-Host "Verify firewall and MQTT connectivity separately."
+if (-not $verified.Success -or
+    $verified.Groups[1].Value -ne $WslIP -or
+    $verified.Groups[2].Value -ne "1883") {
+    throw "Portproxy verification failed"
+}
+
+foreach ($name in $RuleNames) {
+    $rule = Get-NetFirewallRule -DisplayName $name
+    $address = $rule | Get-NetFirewallAddressFilter
+
+    if ($address.LocalAddress -notcontains $WindowsIP -or
+        $address.RemoteAddress -notcontains "LocalSubnet" -or
+        $rule.Enabled -ne "True" -or
+        $rule.Action -ne "Allow") {
+        throw "Firewall verification failed: $name"
+    }
+}
+
+Write-Host "PORTPROXY SYNC: PASS"
+Write-Host "FIREWALL SYNC: PASS"
+Write-Host "WINDOWS NETWORK UPDATE: PASS"
+Write-Host "MQTT connectivity requires a running broker."
