@@ -15,6 +15,7 @@ dc() {
     docker compose \
         -f "$ROOT/docker-compose.yml" \
         -f "$ROOT/compose.smartgate.override.yaml" \
+        -f "$ROOT/compose.smartgate.ai.yaml" \
         "$@"
 }
 
@@ -128,17 +129,7 @@ start_system() {
 
     echo "===== START AI ENGINE ====="
 
-    if ! docker inspect smartgate_ai >/dev/null 2>&1; then
-        echo -e "${RED}AI container not found.${NC}"
-        echo "Restore the preserved AI container first."
-        exit 1
-    fi
-
-    if [ "$(docker inspect smartgate_ai \
-        --format '{{.State.Running}}')" != "true" ]; then
-
-        docker start smartgate_ai
-    fi
+    dc up -d --no-build --no-deps ai
 
     echo "===== WAIT FOR AI ENGINE ====="
 
@@ -182,7 +173,7 @@ stop_system() {
     check_docker
 
     echo "===== STOP AI ENGINE ====="
-    docker stop -t 30 smartgate_ai
+    dc stop -t 30 ai
 
     echo "===== STOP COMPOSE SERVICES ====="
     dc stop -t 30 frontend server phpmyadmin mqtt db
@@ -205,6 +196,25 @@ case "${1:-status}" in
     restart)
         stop_system
         start_system
+        ;;
+
+    network)
+        check_docker
+
+        if [ -n "$(docker ps -q)" ]; then
+            echo "Stop containers before network synchronization."
+            exit 1
+        fi
+
+        PS="/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe"
+
+        "$PS" -NoProfile -ExecutionPolicy Bypass \
+            -File 'C:\SmartGate\export-network.ps1' -Discover
+
+        "$PS" -NoProfile -ExecutionPolicy Bypass \
+            -File 'C:\SmartGate\smartgate-network.ps1'
+
+        bash "$ROOT/scripts/network/sync_ai.sh"
         ;;
 
     status)
@@ -237,6 +247,7 @@ case "${1:-status}" in
         echo "  smartgate.sh start"
         echo "  smartgate.sh stop"
         echo "  smartgate.sh restart"
+        echo "  smartgate.sh network"
         echo "  smartgate.sh status"
         echo "  smartgate.sh logs"
         echo "  smartgate.sh backup"
