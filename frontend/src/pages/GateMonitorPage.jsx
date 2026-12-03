@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Video, VideoOff, Cpu, Radio, CircuitBoard,
   RefreshCw, ShieldCheck, Clock3, Camera,
-  FlaskConical, AlertTriangle, ArrowUp, ArrowDown
+  AlertTriangle, ArrowUp, ArrowDown
 } from 'lucide-react';
 
 import api, { errMsg } from '../services/api';
@@ -12,7 +12,7 @@ import PlateBadge from '../components/common/PlateBadge';
 import StatusBadge from '../components/common/StatusBadge';
 import LogTable from '../components/common/LogTable';
 import EvidenceModal from '../components/common/EvidenceModal';
-import { RESULTS, fmtDate } from '../utils/constants';
+import { RESULTS } from '../utils/constants';
 import '../styles/gate-monitor.css';
 
 const DASHBOARD_API = '/dashboard';
@@ -61,7 +61,8 @@ export default function GateMonitorPage() {
   const [notice, setNotice] = useState(null);
   const [confirm, setConfirm] = useState(null);
   const [evidenceId, setEvidenceId] = useState(null);
-  const [sim, setSim] = useState({ gate: 1, plate: '' });
+  const [recognition, setRecognition] = useState(null);
+  const [recognitionError, setRecognitionError] = useState(false);
 
   const busyRef = useRef(false);
   const requestVersion = useRef(0);
@@ -168,6 +169,48 @@ export default function GateMonitorPage() {
         : g
     ));
   });
+
+  useEffect(() => {
+    const controller = new AbortController();
+    let checking = false;
+
+    const pollRecognition = async () => {
+      if (checking) return;
+      checking = true;
+
+      try {
+        const r = await api.get('/camera/recognition', {
+          signal: controller.signal,
+          timeout: 6000
+        });
+
+        if (controller.signal.aborted) return;
+
+        setRecognition(
+          r.data.camera_connected
+            ? r.data.recognition || null
+            : null
+        );
+
+        setRecognitionError(false);
+      } catch {
+        if (!controller.signal.aborted) {
+          setRecognition(null);
+          setRecognitionError(true);
+        }
+      } finally {
+        checking = false;
+      }
+    };
+
+    pollRecognition();
+    const timer = setInterval(pollRecognition, 1000);
+
+    return () => {
+      controller.abort();
+      clearInterval(timer);
+    };
+  }, []);
 
   const cameraConnected = services?.ai?.camera === true;
 
@@ -283,18 +326,8 @@ export default function GateMonitorPage() {
     return () => window.removeEventListener('keydown', escape);
   }, [confirm]);
 
-  const simulate = e => {
-    e.preventDefault();
-    const plate = sim.plate.trim().toUpperCase();
-    if (!plate) return;
 
-    execute(
-      () => api.post(`/gates/${sim.gate}/simulate`, { plate }),
-      'Đã gửi dữ liệu giả lập nhận diện.'
-    );
-  };
-
-  const last = logs[0];
+  const last = recognition;
   const evidence = logs.find(row => row.id === evidenceId);
   const result = last ? RESULTS[last.result] : null;
 
@@ -340,8 +373,8 @@ export default function GateMonitorPage() {
         </div>
       )}
 
-      <div className="gm-main-grid">
-        <section className="card gm-camera-card">
+      <div className="card gm-main-grid gm-unified">
+        <section className="gm-camera-card">
           <div className="gm-card-title">
             <div>
               <h3><Camera size={19} /> Camera giám sát</h3>
@@ -405,45 +438,10 @@ export default function GateMonitorPage() {
             </span>
           </div>
 
-          <div className="gm-latest">
-            <h3>Nhận diện gần nhất</h3>
-            {last ? (
-              <>
-                <div className="gm-plate-row">
-                  <PlateBadge>{last.plate_number}</PlateBadge>
-                  {result && (
-                    <StatusBadge kind={result[0]}>
-                      {result[1]}
-                    </StatusBadge>
-                  )}
-                </div>
-                <div className="gm-detail-grid">
-                  <div><span>Chủ phương tiện</span>
-                    <strong>{last.owner || 'Không xác định'}</strong></div>
-                  <div><span>Độ tin cậy</span>
-                    <strong>{last.confidence ?? '—'}%</strong></div>
-                  <div><span>Thời gian</span>
-                    <strong>{fmtDate(last.created_at)}</strong></div>
-                  <div><span>Cổng nhận diện</span>
-                    <strong>{last.gate_name || '—'}</strong></div>
-                </div>
-                <div className="gm-reason">
-                  {last.reason || 'Không có ghi chú'}
-                </div>
-                {last.event_id &&
-                  (last.image_path || last.plate_image_path) && (
-                    <button className="btn g gm-evidence"
-                      onClick={() => setEvidenceId(last.id)}>
-                      <Camera size={16} /> Xem ảnh bằng chứng
-                    </button>
-                  )}
-              </>
-            ) : <p>Chưa có dữ liệu nhận diện.</p>}
-          </div>
         </section>
 
         <div className="gm-side">
-          <section className="card gm-barriers">
+          <section className="gm-barriers">
             <div className="gm-card-title">
               <div>
                 <h3><ShieldCheck size={19} /> Điều khiển barie</h3>
@@ -501,41 +499,101 @@ export default function GateMonitorPage() {
             </p>
           </section>
 
-          <section className="card gm-simulation">
-            <h3><FlaskConical size={19} /> Giả lập nhận diện</h3>
-            <p>Chỉ sử dụng để kiểm thử hệ thống.</p>
 
-            <form onSubmit={simulate}>
-              <label>Cổng kiểm thử</label>
-              <select value={sim.gate}
-                onChange={e => setSim({
-                  ...sim, gate: Number(e.target.value)
-                })}>
-                {gates.map(g => (
-                  <option key={g.id} value={g.id}>{g.name}</option>
-                ))}
-              </select>
-
-              <label>Biển số xe</label>
-              <input required maxLength={15}
-                placeholder="Ví dụ: 29A-123.45"
-                value={sim.plate}
-                onChange={e => setSim({
-                  ...sim, plate: e.target.value.toUpperCase()
-                })} />
-
-              <button className="btn full"
-                disabled={busy || !gates.some(g => Number(g.id) === sim.gate)}>
-                Gửi nhận diện thử
-              </button>
-            </form>
-
-            <p className="gm-small-note">
-              Dữ liệu giả lập có thể được lưu vào lịch sử.
-              Chỉ thử nghiệm khi phần cứng ở trạng thái an toàn.
-            </p>
-          </section>
         </div>
+      <section className="gm-latest gm-recognition-wide">
+            <h3>Nhận diện AI hiện tại</h3>
+
+            {last ? (
+              <>
+                <div className="gm-plate-row">
+                  <PlateBadge>{last.plate_number}</PlateBadge>
+
+                  <StatusBadge kind="ok">
+                    Đã xác nhận OCR
+                  </StatusBadge>
+                </div>
+
+                <div className="gm-detail-grid">
+                  <div>
+                    <span>Chủ phương tiện</span>
+                    <strong>{last.owner || 'Chưa xác định'}</strong>
+                  </div>
+
+                  <div>
+                    <span>Độ tin cậy OCR</span>
+                    <strong>{last.confidence ?? '—'}%</strong>
+                  </div>
+
+                  <div>
+                    <span>Loại phương tiện</span>
+                    <strong>
+                      {{
+                        motorbike: 'Xe máy',
+                        car: 'Ô tô',
+                        truck: 'Xe tải',
+                        other: 'Khác'
+                      }[last.vehicle_type] || 'Chưa xác định'}
+                    </strong>
+                  </div>
+
+                  <div>
+                    <span>Cổng nhận diện</span>
+                    <strong>{last.gate_name || '—'}</strong>
+                  </div>
+
+                  <div>
+                    <span>Thời gian cập nhật</span>
+                    <strong>
+                      {last.observed_at
+                        ? new Date(last.observed_at)
+                            .toLocaleTimeString('vi-VN')
+                        : '—'}
+                    </strong>
+                  </div>
+
+                  <div>
+                    <span>Quyền phương tiện</span>
+                    <StatusBadge kind={result?.[0] || 'mu'}>
+                      {{
+                        allowed: 'Đăng ký hợp lệ',
+                        denied: 'Không hợp lệ',
+                        unknown: 'Chưa xác định'
+                      }[last.result] || 'Chưa xác định'}
+                    </StatusBadge>
+                  </div>
+                </div>
+
+                <div className="gm-reason">
+                  {last.reason}
+                </div>
+
+                <div className="gm-reason">
+                  <strong>Trạng thái xử lý: </strong>
+                  {{
+                    WAITING: last.vehicle_track_id != null
+                      ? 'Chờ phương tiện vượt vạch 1'
+                      : 'Chờ liên kết biển số với xe',
+                    REQUEST_OPEN: 'Đang yêu cầu mở cổng',
+                    PASSING: 'Phương tiện đang qua cổng',
+                    WAIT_CLEAR: 'Chờ vùng cổng an toàn',
+                    REQUEST_CLOSE: 'Đang yêu cầu đóng cổng',
+                    HOLD: 'Tạm dừng xử lý'
+                  }[last.gate_state] || 'Chưa xác định'}
+                </div>
+
+                <p className="gm-small-note">
+                  Thông tin AI trực tiếp · Không xác nhận xe đã qua cổng.
+                </p>
+              </>
+            ) : (
+              <p>
+                {recognitionError
+                  ? 'Chưa kết nối được dịch vụ nhận diện AI.'
+                  : 'Đang chờ AI xác nhận biển số phương tiện...'}
+              </p>
+            )}
+          </section>
       </div>
 
       {notice && (
@@ -544,6 +602,8 @@ export default function GateMonitorPage() {
           {notice.text}
         </div>
       )}
+
+      
 
       <section className="card gm-history">
         <div className="gm-card-title">

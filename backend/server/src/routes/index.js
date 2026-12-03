@@ -6,8 +6,11 @@ const R = require('../models/resources');
 const P = require('../middlewares/accountProtection');
 const A = require('../controllers/authController');
 const G = require('../controllers/gateController');
+const GC = require('../controllers/gateCycleController');
 
 r.post('/auth/login', wrap(A.login));
+r.post('/ai/gate-cycle', aiKey, wrap(GC.process));
+r.get('/ai/gate-cycle/status', aiKey, wrap(GC.status));
 r.post('/ai/detect', aiKey, wrap(G.detect)); // Python AI gọi vào đây
 
 const E = require('../controllers/evidenceController');
@@ -16,6 +19,12 @@ const Camera = require('../controllers/cameraController');
 r.get('/camera/stream', wrap(Camera.stream));
 
 r.use(auth);
+
+const Recognition = require(
+  '../controllers/recognitionController'
+);
+
+r.get('/camera/recognition', wrap(Recognition.current));
 
 r.post('/camera/ticket', Camera.ticket);
 r.get('/auth/me', (req, res) => res.json(req.user));

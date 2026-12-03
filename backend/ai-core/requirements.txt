@@ -6,3 +6,4 @@ pillow>=10.0
 fast-plate-ocr>=1.0
 onnxruntime>=1.16
 flask
+lap==0.5.14

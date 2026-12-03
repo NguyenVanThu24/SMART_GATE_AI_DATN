@@ -37,11 +37,41 @@ exports.process = async (
     image_path = null,
     event_id = null
   },
-  io
+  io,
+  options = {}
 ) => {
+  const authorizeOnly = options.authorizeOnly === true;
   if (!plate || !String(plate).trim()) {
     throw httpError('Thiếu biển số', 400);
   }
+
+  if (
+    typeof plate !== 'string' ||
+    !/^[A-Za-z0-9. -]{7,15}$/.test(plate.trim()) ||
+    !/^[A-Z0-9]{7,10}$/.test(normPlate(plate))
+  ) {
+    throw httpError('Bien so khong hop le', 400);
+  }
+
+  gate_id = Number(gate_id);
+
+  if (!Number.isSafeInteger(gate_id) || gate_id < 1) {
+    throw httpError('Cong khong hop le', 400);
+  }
+
+  if (
+    confidence === null ||
+    confidence === '' ||
+    typeof confidence === 'boolean' ||
+    !['number', 'string'].includes(typeof confidence) ||
+    !Number.isFinite(Number(confidence)) ||
+    Number(confidence) < 0 ||
+    Number(confidence) > 100
+  ) {
+    throw httpError('Do tin cay khong hop le', 400);
+  }
+
+  confidence = Number(confidence);
 
   if (event_id != null) {
     if (
@@ -175,10 +205,26 @@ exports.process = async (
   // Chỉ bản ghi vừa INSERT thành công mới đi đến bước mở barrier.
   const aiTestMode = process.env.AI_TEST_MODE !== 'false';
 
-  if (result === 'allowed' && !aiTestMode) {
-    await barrier.set(gate_id, 'open', 'auto', null, io);
+  // Gate 1 uses virtual-line control.
+  // Legacy detection must not actuate this gate.
+  const virtualLineGate =
+    Number(gate_id) === Number(process.env.MQTT_GATE_ID || 1);
 
-    if (visitor_id && direction === 'out') {
+  if (
+    result === 'allowed' &&
+    !aiTestMode &&
+    !authorizeOnly &&
+    !virtualLineGate
+  ) {
+    const barrierStatus = await barrier.set(
+      gate_id, 'open', 'auto', null, io
+    );
+
+    if (
+      barrierStatus === 'open' &&
+      visitor_id &&
+      direction === 'out'
+    ) {
       await db.query(
         "UPDATE visitors SET status='done' WHERE id=?",
         [visitor_id]

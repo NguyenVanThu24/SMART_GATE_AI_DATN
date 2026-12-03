@@ -11,12 +11,50 @@ from config import (RTSP_URL, JPEG_QUALITY, WEB_WIDTH, WEB_HEIGHT, STREAM_INTERV
                     AI_INTERVAL, CAMERA_RETRY_DELAY, SERVER_HOST, SERVER_PORT)
 from camera_ai import xu_ly_frame, reset as reset_tracker
 from api_client import gui_bien_so
+from config import (
+    AI_SEND_EVENTS, LINE_CROSSING_ENABLED,
+    LINE_SHOW, LINE_THICKNESS
+)
+from line_crossing import create_lines, draw_lines
+from gate_logic import GateLogic
+from gate_worker import GateWorker
+from config import LINE_DIRECTION, LINE_CLEAR_TIME
+
+virtual_lines = (
+    create_lines() if LINE_CROSSING_ENABLED else ()
+)
+
+gate_logic = (
+    GateLogic(
+        *virtual_lines,
+        direction=LINE_DIRECTION,
+        clear_time=LINE_CLEAR_TIME
+    )
+    if virtual_lines else None
+)
+
+gate_worker = GateWorker() if gate_logic is not None else None
+MAX_FRAME_AGE = 1.0
+
+gate_status = {
+    "mode": "mqtt",
+    "state": "WAITING",
+    "last_event": None,
+    "last_ack": None,
+    "worker_busy": False,
+    "last_error": None
+}
 
 app = Flask(__name__)
 
 latest_raw = None
 latest_frame = None
 latest_results = []
+latest_vehicles = []
+latest_ai_time = 0.0
+latest_capture_time = 0.0
+camera_session = 0
+frame_seq = 0
 _log_truoc = None
 
 frame_lock = threading.Lock()
@@ -24,7 +62,8 @@ frame_lock = threading.Lock()
 
 def doc_camera():
     """Doc camera RTSP lien tuc."""
-    global latest_raw, latest_frame
+    global latest_raw, latest_frame, camera_session, frame_seq
+    global latest_capture_time
 
     while True:
         cap = cv2.VideoCapture(RTSP_URL, cv2.CAP_FFMPEG)
@@ -47,7 +86,11 @@ def doc_camera():
 
                 with frame_lock:
                     latest_raw = frame
-                    ket_qua = list(latest_results)
+                    latest_capture_time = time.monotonic()
+                    frame_seq += 1
+                    fresh = time.monotonic() - latest_ai_time < 1.0
+                    ket_qua = list(latest_results) if fresh else []
+                    vehicles = list(latest_vehicles) if fresh else []
 
                 # Van doc RTSP lien tuc, nhung chi ma hoa JPEG toi da 15 FPS
                 bay_gio = time.monotonic()
@@ -61,6 +104,35 @@ def doc_camera():
                 sx = frame_web.shape[1] / frame.shape[1]
                 sy = frame_web.shape[0] / frame.shape[0]
 
+                # Ve bounding box phuong tien
+                for v in vehicles:
+                    x1, y1, x2, y2 = v["box"]
+
+                    x1, y1 = int(x1 * sx), int(y1 * sy)
+                    x2, y2 = int(x2 * sx), int(y2 * sy)
+
+                    color = (255, 180, 0)
+
+                    cv2.rectangle(
+                        frame_web, (x1, y1), (x2, y2), color, 2
+                    )
+
+                    label = (
+                        f'{v["class_name"]} ID:{v["track_id"]} '
+                        f'{v["confidence"]:.2f}'
+                    )
+
+                    if v.get("plate_verified"):
+                        label += f' | {v["plate"]}'
+
+                    cv2.putText(
+                        frame_web, label,
+                        (x1, max(25, y1 - 8)),
+                        cv2.FONT_HERSHEY_SIMPLEX,
+                        0.6, color, 2
+                    )
+
+                # Ve bien so
                 for item in ket_qua:
                     x1, y1, x2, y2 = item["box"]
                     x1, y1, x2, y2 = int(x1 * sx), int(y1 * sy), int(x2 * sx), int(y2 * sy)
@@ -70,6 +142,14 @@ def doc_camera():
                     cv2.rectangle(frame_web, (x1, y1), (x2, y2), color, 2)
                     cv2.putText(frame_web, item["plate"], (x1, max(25, y1 - 8)),
                                 cv2.FONT_HERSHEY_SIMPLEX, 0.65, color, 2)
+
+                # Hien thi hai vach ao tren video
+                if LINE_SHOW and virtual_lines:
+                    draw_lines(
+                        frame_web,
+                        virtual_lines,
+                        LINE_THICKNESS
+                    )
 
                 success, encoded = cv2.imencode(
                     ".jpg", frame_web, [cv2.IMWRITE_JPEG_QUALITY, JPEG_QUALITY])
@@ -81,17 +161,22 @@ def doc_camera():
             cap.release()
             with frame_lock:
                 latest_raw = None
+                latest_capture_time = 0.0
                 latest_frame = None
                 latest_results.clear()
+                latest_vehicles.clear()
+                camera_session += 1
 
         time.sleep(2)
 
 
 def xu_ly_ai():
     """Phat hien bien so lien tuc (AI_INTERVAL); OCR chi chay den khi chot."""
-    global latest_results, _log_truoc
+    global latest_results, latest_vehicles, latest_ai_time, _log_truoc
 
     da_gui = set()
+    last_seq = -1
+    last_session = -1
     so_luot, moc_log = 0, time.monotonic()
 
     while True:
@@ -99,18 +184,188 @@ def xu_ly_ai():
 
         with frame_lock:
             frame = latest_raw.copy() if latest_raw is not None else None
+            seq = frame_seq
+            session = camera_session
+            capture_time = latest_capture_time
 
-        if frame is None:
+        if session != last_session:
+            reset_tracker()
+            da_gui.clear()
+
+            if gate_logic is not None:
+                gate_logic.hold()
+                gate_logic.last_time = None
+
+                with frame_lock:
+                    gate_status["state"] = gate_logic.state
+
+            last_session = session
+            last_seq = -1
+
+        camera_fresh = (
+            frame is not None
+            and time.monotonic() - capture_time <= MAX_FRAME_AGE
+        )
+
+        # ACK is consumed only by the AI thread.
+        if gate_worker is not None:
+            completed = gate_worker.poll()
+
+            if completed is not None:
+                with frame_lock:
+                    event = completed["event"]
+                    response = completed["response"]
+
+                    valid = (
+                        completed["session"] == camera_session
+                        and completed["session"] == session
+                        and latest_raw is not None
+                        and time.monotonic() - latest_capture_time
+                            <= MAX_FRAME_AGE
+                        and time.monotonic() - latest_ai_time
+                            <= MAX_FRAME_AGE
+                        and camera_fresh
+                        and completed["error"] is None
+                        and isinstance(response, dict)
+                    )
+
+                    accepted = False
+
+                    if valid:
+                        accepted = gate_logic.acknowledge(
+                            event["cycle_id"],
+                            event["action"],
+                            response["success"]
+                        )
+
+                    if not accepted:
+                        gate_logic.hold()
+                        gate_status["last_error"] = (
+                            completed["error"] or "INVALID_OR_STALE_ACK"
+                        )
+                    else:
+                        gate_status["last_ack"] = response
+                        gate_status["last_error"] = None
+
+                    gate_status["state"] = gate_logic.state
+                    gate_status["worker_busy"] = False
+
+                    print(
+                        "GATE ACK:",
+                        gate_logic.state,
+                        flush=True
+                    )
+
+        if not camera_fresh:
+            if gate_logic is not None:
+                gate_logic.hold()
+
+                with frame_lock:
+                    gate_status["state"] = gate_logic.state
+
             reset_tracker()
             da_gui.clear()
             time.sleep(0.2)
             continue
 
+        if seq == last_seq:
+            time.sleep(0.02)
+            continue
+
+        last_seq = seq
+
         try:
-            ket_qua, moi_chot = xu_ly_frame(frame, bat_dau)
+            ket_qua, moi_chot, vehicles = xu_ly_frame(frame, bat_dau)
 
             with frame_lock:
+                if (
+                    session != camera_session
+                    or latest_raw is None
+                    or time.monotonic() - capture_time > MAX_FRAME_AGE
+                ):
+                    if gate_logic is not None:
+                        gate_logic.hold()
+                        gate_status["state"] = gate_logic.state
+                    continue
                 latest_results = ket_qua
+                latest_vehicles = vehicles
+                latest_ai_time = bat_dau
+
+                if gate_logic is not None:
+                    height, width = frame.shape[:2]
+
+                    event = gate_logic.update(
+                        vehicles,
+                        width,
+                        height,
+                        bat_dau
+                    )
+
+                    gate_status["state"] = gate_logic.state
+
+                    if event is not None:
+                        gate_status["last_event"] = event
+
+                        confidence = None
+
+                        if event["action"] == "open":
+                            vehicle = next(
+                                (
+                                    v for v in vehicles
+                                    if v["track_id"]
+                                    == event["vehicle_track_id"]
+                                ),
+                                None
+                            )
+
+                            if (
+                                vehicle is None
+                                or not vehicle.get("plate_verified")
+                                or vehicle.get("plate") != event["plate"]
+                                or vehicle.get("ocr_score") is None
+                            ):
+                                gate_logic.hold()
+                                gate_status["state"] = gate_logic.state
+                                gate_status["last_error"] = "INVALID_PLATE"
+                                continue
+
+                            confidence = float(vehicle["ocr_score"]) * 100
+
+                            plate_item = next(
+                                (
+                                    k for k in ket_qua
+                                    if k.get("track_id") == vehicle.get("plate_track_id")
+                                    and k.get("verified")
+                                    and k.get("plate") == event["plate"]
+                                ),
+                                None
+                            )
+
+                            event = dict(event)
+
+                            if plate_item and plate_item.get("box") is not None:
+                                event["_evidence_frame"] = frame.copy()
+                                event["_evidence_box"] = tuple(plate_item["box"])
+
+                        submitted = gate_worker.submit(
+                            event,
+                            confidence,
+                            session
+                        )
+
+                        if not submitted:
+                            gate_logic.hold()
+                            gate_status["last_error"] = "WORKER_BUSY"
+
+                        gate_status["state"] = gate_logic.state
+                        gate_status["worker_busy"] = gate_worker.busy
+
+                        print(
+                            "GATE HTTP MQTT:",
+                            event["action"],
+                            "| Submitted:", submitted,
+                            flush=True
+                        )
 
             # Log khi trang thai thay doi (de debug)
             tom_tat = [(k["track_id"], k["state"], k["plate"], k["detection_conf"]) for k in ket_qua]
@@ -135,12 +390,20 @@ def xu_ly_ai():
                 if track_id in da_gui:
                     continue
 
-                if gui_bien_so(item, frame):
+                if (AI_SEND_EVENTS
+                        and not LINE_CROSSING_ENABLED
+                        and gui_bien_so(item, frame)):
                     da_gui.add(track_id)
                     print("GUI THANH CONG VAO HANG DOI:",
                           item["plate"], "| Track:", track_id,
                           flush=True)
         except Exception as e:
+            if gate_logic is not None:
+                gate_logic.hold()
+
+                with frame_lock:
+                    gate_status["state"] = gate_logic.state
+
             print("Loi xu ly AI:", e)
 
         # Do toc do phat hien thuc te (de biet may co theo kip khong)
@@ -157,7 +420,11 @@ def tao_luong_mjpeg():
     """Phat video MJPEG cho React."""
     while True:
         with frame_lock:
-            frame = latest_frame
+            frame = (
+                latest_frame
+                if time.monotonic() - latest_capture_time <= MAX_FRAME_AGE
+                else None
+            )
 
         if frame is None:
             time.sleep(0.1)
@@ -184,13 +451,32 @@ def video_feed():
 @app.route("/health")
 def health():
     with frame_lock:
-        camera_ok = latest_frame is not None
-        results = list(latest_results)
+        gate_snapshot = dict(gate_status)
+        camera_ok = (
+            latest_frame is not None
+            and time.monotonic() - latest_capture_time <= MAX_FRAME_AGE
+        )
+        fresh = camera_ok and time.monotonic() - latest_ai_time < 1.0
+        results = list(latest_results) if fresh else []
+        vehicles = list(latest_vehicles) if fresh else []
 
     return jsonify({
         "service": "smartgate-ai-camera",
         "camera_connected": camera_ok,
         "detections": results,
+        "vehicles": vehicles,
+        "ai_send_events": AI_SEND_EVENTS,
+        "gate_logic": gate_snapshot,
+        "line_crossing_enabled": LINE_CROSSING_ENABLED,
+        "line_show": LINE_SHOW,
+        "virtual_lines": [
+            {
+                "name": line.name,
+                "p1": line.p1,
+                "p2": line.p2
+            }
+            for line in virtual_lines
+        ],
     })
 
 
