@@ -1,5 +1,6 @@
 param(
-    [switch]$Apply
+    [switch]$Apply,
+    [switch]$Verify
 )
 
 $ErrorActionPreference = "Stop"
@@ -67,6 +68,62 @@ netsh interface portproxy show v4tov4
 Write-Host "`n===== EXPECTED PORTPROXY ====="
 
 Write-Host "${WindowsIP}:${Port} -> ${WslIP}:${Port}"
+
+
+if ($Verify) {
+    $current = netsh interface portproxy show v4tov4 |
+        Out-String
+
+    if ($LASTEXITCODE -ne 0) {
+        throw "Cannot inspect portproxy"
+    }
+
+    $expected = "(?m)^\s*" +
+        [regex]::Escape($WindowsIP) +
+        "\s+1883\s+" +
+        [regex]::Escape($WslIP) +
+        "\s+1883\s*$"
+
+    if ($current -notmatch $expected) {
+        throw "MQTT portproxy needs synchronization."
+    }
+
+    if ((Get-Service iphlpsvc).Status -ne "Running") {
+        throw "Windows IP Helper is not running."
+    }
+
+    foreach ($name in @(
+        "SmartGate MQTT ESP32",
+        "SmartGate MQTT LAN 1883"
+    )) {
+        $rules = @(Get-NetFirewallRule -DisplayName $name)
+
+        if ($rules.Count -ne 1) {
+            throw "Firewall rule missing or duplicated: $name"
+        }
+
+        $rule = $rules[0]
+        $address = $rule | Get-NetFirewallAddressFilter
+        $portFilter = $rule | Get-NetFirewallPortFilter
+        $interface = $rule | Get-NetFirewallInterfaceFilter
+
+        if (
+            $rule.Enabled -ne "True" -or
+            $rule.Action -ne "Allow" -or
+            $rule.Direction -ne "Inbound" -or
+            $portFilter.Protocol -ne "TCP" -or
+            $portFilter.LocalPort -ne "1883" -or
+            $address.LocalAddress -notcontains $WindowsIP -or
+            $address.RemoteAddress -notcontains "LocalSubnet" -or
+            $interface.InterfaceAlias -notcontains $InterfaceAlias
+        ) {
+            throw "Firewall needs synchronization: $name"
+        }
+    }
+
+    Write-Host "WINDOWS NETWORK VERIFICATION: PASS"
+    exit 0
+}
 
 if (-not $Apply) {
     Write-Host "`nCHECK MODE: No configuration changed."

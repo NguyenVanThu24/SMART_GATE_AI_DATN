@@ -68,14 +68,46 @@ check_ai() {
         if (!r.ok) process.exit(1);
         const data = await r.json();
 
-        console.log("[PASS] AI Engine");
+        console.log("[PASS] AI Engine HTTP");
+
         console.log(
             "Camera:",
-            data.camera_connected ? "CONNECTED" : "OFFLINE"
+            data.camera_connected === true
+                ? "CONNECTED" : "OFFLINE"
         );
+
+        console.log(
+            "AI Processing:",
+            data.ai_processing_fresh === true
+                ? "ACTIVE" : "NOT READY"
+        );
+
+        console.log(
+            "Auto Gate:",
+            data.auto_gate_enabled === false
+                ? "DISABLED" : "CHECK REQUIRED"
+        );
+
+        console.log(
+            "AI Events:",
+            data.ai_send_events === false
+                ? "DISABLED" : "CHECK REQUIRED"
+        );
+
+        if (
+            process.argv[1] === "strict" &&
+            (
+                data.camera_connected !== true ||
+                data.ai_processing_fresh !== true ||
+                data.auto_gate_enabled !== false ||
+                data.ai_send_events !== false
+            )
+        ) {
+            process.exit(1);
+        }
     })
     .catch(() => process.exit(1));
-    '
+    ' "${1:-normal}"
 }
 
 show_status() {
@@ -139,8 +171,44 @@ start_web_only() {
     open_web
 }
 
+network_preflight() {
+    local PS="/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe"
+
+    echo "===== NETWORK PREFLIGHT ====="
+
+    "$PS" -NoProfile -ExecutionPolicy Bypass \
+        -File 'C:\SmartGate\smartgate-network.ps1' -Verify
+
+    if [ -n "$(docker ps -q)" ]; then
+        echo "Running containers detected."
+        echo "Checking current AI configuration without changing it."
+
+        python3 "$ROOT/scripts/network/ai_runtime_sync.py"
+
+        "$PS" -NoProfile -ExecutionPolicy Bypass \
+            -File 'C:\SmartGate\export-network.ps1' -Discover
+
+        local result
+        result="$(python3 "$ROOT/scripts/network/camera_resolver.py")" || return 1
+        printf '%s\n' "$result"
+
+        if ! grep -Fxq "CAMERA IP: UNCHANGED" <<< "$result"; then
+            echo "Stop Smart Gate services and run network synchronization."
+            return 1
+        fi
+
+        echo "Camera configuration must be synchronized offline if IP changed."
+    else
+        "$PS" -NoProfile -ExecutionPolicy Bypass \
+            -File 'C:\SmartGate\export-network.ps1' -Discover
+
+        bash "$ROOT/scripts/network/sync_ai.sh"
+    fi
+}
+
 start_system() {
     check_docker
+    network_preflight
 
     echo "===== START COMPOSE SERVICES ====="
 
@@ -156,7 +224,7 @@ start_system() {
     READY=0
 
     for i in $(seq 1 45); do
-        if check_ai 2>/dev/null; then
+        if check_ai strict 2>/dev/null; then
             READY=1
             break
         fi
@@ -241,6 +309,10 @@ case "${1:-status}" in
         bash "$ROOT/scripts/network/sync_ai.sh"
         ;;
 
+    watchdog)
+        bash "$ROOT/scripts/watchdog.sh" "${2:---once}"
+        ;;
+
     status)
         check_docker
         show_status
@@ -274,6 +346,8 @@ case "${1:-status}" in
         echo "  smartgate.sh restart"
         echo "  smartgate.sh network"
         echo "  smartgate.sh status"
+        echo "  smartgate.sh watchdog --once"
+        echo "  smartgate.sh watchdog --monitor"
         echo "  smartgate.sh logs"
         echo "  smartgate.sh backup"
         echo "  smartgate.sh open"
