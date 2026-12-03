@@ -23,6 +23,17 @@ r.get('/camera/stream', wrap(Camera.stream));
 
 r.use(auth);
 
+const SystemHealth = require(
+  '../controllers/systemHealthController'
+);
+
+r.get(
+  '/system/health',
+  role('admin', 'manager'),
+  wrap(SystemHealth.current)
+);
+
+
 const Recognition = require(
   '../controllers/recognitionController'
 );
