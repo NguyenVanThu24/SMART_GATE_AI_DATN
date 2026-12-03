@@ -39,7 +39,12 @@ async function checkAI() {
 
     return {
       ai: {
-        status: 'online',
+        status: data.ai_processing_fresh === true
+          ? 'online'
+          : data.ai_processing_fresh === false
+            ? 'degraded'
+            : 'unknown',
+        processing_fresh: data.ai_processing_fresh ?? null,
         latency_ms: Date.now() - start
       },
       camera: {
@@ -131,12 +136,70 @@ async function checkResources() {
   };
 }
 
+
+async function checkDeliveryQueues() {
+  try {
+    const [rows] = await db.query({
+      sql: `
+        SELECT
+          drive_sync_status AS drive_status,
+          telegram_status AS telegram_status,
+          COUNT(*) AS total
+        FROM access_logs
+        GROUP BY drive_sync_status, telegram_status
+      `,
+      timeout: 3000
+    });
+
+    const drive = {};
+    const telegram = {};
+
+    for (const row of rows) {
+      const count = Number(row.total);
+
+      if (row.drive_status) {
+        drive[row.drive_status] =
+          (drive[row.drive_status] || 0) + count;
+      }
+
+      if (row.telegram_status) {
+        telegram[row.telegram_status] =
+          (telegram[row.telegram_status] || 0) + count;
+      }
+    }
+
+    function summarize(queue) {
+      const errors =
+        (queue.failed || 0) +
+        (queue.error || 0) +
+        (queue.uncertain || 0);
+
+      return {
+        status: errors > 0 ? 'degraded' : 'unknown',
+        queue,
+        scope: 'historical_delivery_records'
+      };
+    }
+
+    return {
+      google_drive: summarize(drive),
+      telegram: summarize(telegram)
+    };
+  } catch {
+    return {
+      google_drive: { status: 'unknown' },
+      telegram: { status: 'unknown' }
+    };
+  }
+}
+
 exports.getHealth = async () => {
-  const [database, aiHealth, resources] =
+  const [database, aiHealth, resources, delivery] =
     await Promise.all([
       checkDatabase(),
       checkAI(),
-      checkResources()
+      checkResources(),
+      checkDeliveryQueues()
     ]);
 
   const mqttHealth = checkMQTT();
@@ -150,8 +213,8 @@ exports.getHealth = async () => {
       camera: aiHealth.camera,
       mqtt: mqttHealth.broker,
       esp32: mqttHealth.esp32,
-      google_drive: { status: 'unknown' },
-      telegram: { status: 'unknown' }
+      google_drive: delivery.google_drive,
+      telegram: delivery.telegram
     },
     gate: aiHealth.gate,
     resources
