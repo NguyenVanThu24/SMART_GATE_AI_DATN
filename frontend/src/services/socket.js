@@ -1,19 +1,18 @@
 import { io } from 'socket.io-client';
+import { SOCKET_ORIGIN } from './runtimeConfig';
 
-const socket = io(
-  import.meta.env.VITE_API_URL || 'http://localhost:3000',
-  {
-    autoConnect: false,
-    reconnection: true,
-    reconnectionDelay: 1000,
-    reconnectionDelayMax: 5000,
-    auth: callback => {
-      callback({
-        token: localStorage.getItem('token')
-      });
-    }
+const socket = io(SOCKET_ORIGIN, {
+  path: '/socket.io',
+  autoConnect: false,
+  reconnection: true,
+  reconnectionDelay: 1000,
+  reconnectionDelayMax: 5000,
+  auth: callback => {
+    callback({
+      token: localStorage.getItem('token')
+    });
   }
-);
+});
 
 function expireSession() {
   socket.disconnect();

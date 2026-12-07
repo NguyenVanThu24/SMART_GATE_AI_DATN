@@ -3,19 +3,30 @@ const db = require('../config/db');
 exports.current = async (req, res) => {
   res.set('Cache-Control', 'no-store');
 
-  const response = await fetch(
-    'http://smartgate_ai:5000/health',
-    { signal: AbortSignal.timeout(4000) }
-  );
+  let ai;
 
-  if (!response.ok) {
-    throw Object.assign(
-      new Error('AI service unavailable'),
-      { status: 503 }
+  try {
+    const response = await fetch(
+      'http://smartgate_ai:5000/health',
+      { signal: AbortSignal.timeout(4000) }
     );
-  }
 
-  const ai = await response.json();
+    if (!response.ok) {
+      throw new Error('AI service unavailable');
+    }
+
+    ai = await response.json();
+
+    if (!ai || typeof ai !== 'object' || Array.isArray(ai)) {
+      throw new Error('Invalid AI response');
+    }
+  } catch {
+    return res.json({
+      ai_available: false,
+      camera_connected: false,
+      recognition: null
+    });
+  }
 
   const detections = (ai.detections || [])
     .filter(d => d.verified === true)
@@ -25,6 +36,7 @@ exports.current = async (req, res) => {
 
   if (!ai.camera_connected || !detection) {
     return res.json({
+      ai_available: true,
       camera_connected: ai.camera_connected === true,
       recognition: null
     });
@@ -84,6 +96,7 @@ exports.current = async (req, res) => {
   );
 
   res.json({
+    ai_available: true,
     camera_connected: true,
     recognition: {
       plate_number: plate,

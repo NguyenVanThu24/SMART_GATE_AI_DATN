@@ -174,9 +174,13 @@ export default function GateMonitorPage() {
     const controller = new AbortController();
     let checking = false;
 
+    let timer;
+
     const pollRecognition = async () => {
-      if (checking) return;
+      if (controller.signal.aborted || checking) return;
+
       checking = true;
+      let delay = 5000;
 
       try {
         const r = await api.get('/camera/recognition', {
@@ -186,13 +190,19 @@ export default function GateMonitorPage() {
 
         if (controller.signal.aborted) return;
 
+        const available = r.data.ai_available !== false;
+
         setRecognition(
-          r.data.camera_connected
+          available && r.data.camera_connected
             ? r.data.recognition || null
             : null
         );
 
-        setRecognitionError(false);
+        setRecognitionError(!available);
+
+        if (available && r.data.camera_connected) {
+          delay = 1000;
+        }
       } catch {
         if (!controller.signal.aborted) {
           setRecognition(null);
@@ -200,15 +210,18 @@ export default function GateMonitorPage() {
         }
       } finally {
         checking = false;
+
+        if (!controller.signal.aborted) {
+          timer = setTimeout(pollRecognition, delay);
+        }
       }
     };
 
     pollRecognition();
-    const timer = setInterval(pollRecognition, 1000);
 
     return () => {
       controller.abort();
-      clearInterval(timer);
+      clearTimeout(timer);
     };
   }, []);
 
@@ -590,7 +603,9 @@ export default function GateMonitorPage() {
               <p>
                 {recognitionError
                   ? 'Chưa kết nối được dịch vụ nhận diện AI.'
-                  : 'Đang chờ AI xác nhận biển số phương tiện...'}
+                  : !cameraConnected
+                    ? 'Camera chưa kết nối. Đang chờ tín hiệu.'
+                    : 'Đang chờ AI xác nhận biển số phương tiện...'}
               </p>
             )}
           </section>
