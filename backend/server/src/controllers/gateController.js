@@ -9,6 +9,12 @@ exports.barrier = async (req, res) => {
   const { action } = req.body;
   if (!['open', 'close'].includes(action)) return res.status(400).json({ message: 'action phải là open hoặc close' });
   const status = await barrier.set(req.params.id, action, 'manual', req.user.id, req.app.get('io'));
+  if (status === 'error') {
+    return res.status(503).json({
+      status,
+      message: 'Khong the dieu khien barie'
+    });
+  }
   res.json({ status });
 };
 // Endpoint cho Python AI
@@ -178,13 +184,31 @@ exports.history = async (req, res) => {
 };
 
 exports.resolve = async (req, res) => { // bảo vệ duyệt thủ công các lượt 'pending'
+  if (!['allow', 'deny'].includes(req.body?.action)) {
+    return res.status(400).json({
+      message: 'Action phai la allow hoac deny'
+    });
+  }
   const allow = req.body.action === 'allow';
   const [[log]] = await db.query('SELECT * FROM access_logs WHERE id=?', [req.params.id]);
   if (!log) return res.status(404).json({ message: 'Không tìm thấy lượt' });
   if (log.result !== 'pending') return res.status(400).json({ message: 'Lượt này đã được xử lý' });
+  if (allow) {
+    const status = await barrier.set(
+      log.gate_id, 'open', 'manual',
+      req.user.id, req.app.get('io')
+    );
+
+    if (status !== 'open') {
+      return res.status(503).json({
+        message: 'Mo barie that bai'
+      });
+    }
+  }
+
   await db.query('UPDATE access_logs SET result=?, reason=?, operator_id=? WHERE id=?',
     [allow ? 'manual' : 'denied', allow ? 'Bảo vệ xác nhận thủ công' : 'Bảo vệ từ chối', req.user.id, log.id]);
-  if (allow) await barrier.set(log.gate_id, 'open', 'manual', req.user.id, req.app.get('io'));
+
   const [[row]] = await db.query(`${LOG_SQL} WHERE a.id=?`, [log.id]);
   req.app.get('io').emit('plate:updated', row);
   res.json(row);
