@@ -3,15 +3,31 @@ services:
     ports: !override
       - "127.0.0.1:3307:3306"
 
+    environment:
+      MYSQL_ROOT_PASSWORD: "${SMARTGATE_MYSQL_PASSWORD:?MySQL password required}"
+
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - 'MYSQL_PWD="$$MYSQL_ROOT_PASSWORD" mysql -u root -h 127.0.0.1 -Nse "SELECT 1" >/dev/null'
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 20s
+
   phpmyadmin:
     ports: !override
       - "127.0.0.1:8081:80"
+
+    environment:
+      PMA_PASSWORD: "${SMARTGATE_MYSQL_PASSWORD:?MySQL password required}"
 
   server:
     ports: !override
       - "127.0.0.1:3000:3000"
 
     environment:
+      DB_PASSWORD: "${SMARTGATE_MYSQL_PASSWORD:?MySQL password required}"
       JWT_SECRET: "${SMARTGATE_JWT_SECRET:?JWT secret required}"
       AI_API_KEY: "${SMARTGATE_AI_API_KEY:?AI API key required}"
 

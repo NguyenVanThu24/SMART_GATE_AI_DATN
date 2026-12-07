@@ -60,8 +60,12 @@ echo "Source backup: PASS"
 echo "===== DOCKER CONFIGURATION ====="
 
 docker compose \
+--env-file "$HOME/SMART_GATE_SECRETS/production/production.env" \
+--profile ai \
 -f docker-compose.yml \
 -f compose.smartgate.override.yaml \
+-f compose.smartgate.ai.yaml \
+-f compose.security.yaml \
 config > "$DEST/compose-resolved.yaml"
 
 docker inspect \
