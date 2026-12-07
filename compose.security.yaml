@@ -1,0 +1,24 @@
+services:
+  db:
+    ports: !override
+      - "127.0.0.1:3307:3306"
+
+  phpmyadmin:
+    ports: !override
+      - "127.0.0.1:8081:80"
+
+  server:
+    ports: !override
+      - "127.0.0.1:3000:3000"
+
+    environment:
+      JWT_SECRET: "${SMARTGATE_JWT_SECRET:?JWT secret required}"
+      AI_API_KEY: "${SMARTGATE_AI_API_KEY:?AI API key required}"
+
+  frontend:
+    ports: !override
+      - "127.0.0.1:5173:5173"
+
+  ai:
+    environment:
+      AI_API_KEY: "${SMARTGATE_AI_API_KEY:?AI API key required}"

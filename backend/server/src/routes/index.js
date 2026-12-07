@@ -63,8 +63,8 @@ r.delete('/accounts/:id', P.protectAccount, wrap(accounts.remove));
 r.get('/dashboard', wrap(G.dashboard));
 r.get('/history', wrap(G.history));
 r.get('/history/:id/evidence/:type', wrap(E.getImage));
-r.put('/history/:id/resolve', wrap(G.resolve));
+r.put('/history/:id/resolve', role('admin', 'manager'), wrap(G.resolve));
 r.get('/gates', wrap(G.list));
-r.post('/gates/:id/barrier', wrap(G.barrier));
+r.post('/gates/:id/barrier', role('admin', 'manager'), wrap(G.barrier));
 
 module.exports = r;

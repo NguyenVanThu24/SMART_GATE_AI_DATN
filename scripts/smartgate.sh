@@ -12,10 +12,11 @@ BLUE='\033[0;36m'
 NC='\033[0m'
 
 dc() {
-    docker compose --profile ai \
+    docker compose --env-file "$HOME/SMART_GATE_SECRETS/production/production.env" --profile ai \
         -f "$ROOT/docker-compose.yml" \
         -f "$ROOT/compose.smartgate.override.yaml" \
         -f "$ROOT/compose.smartgate.ai.yaml" \
+        -f "$ROOT/compose.security.yaml" \
         "$@"
 }
 
